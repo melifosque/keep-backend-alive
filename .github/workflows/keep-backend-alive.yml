@@ -1,0 +1,41 @@
+name: Keep backend alive
+
+# Mantiene despierto el backend de Render (free tier se duerme tras ~15 min sin
+# tráfico). Es un RESPALDO del keep-alive local del servicio de WhatsApp: corre
+# en la nube de GitHub, así el backend sigue arriba aunque tu PC esté apagada.
+#
+# Nota: en repos privados consume minutos de GitHub Actions (~4.300/mes a 10 min).
+# En repos públicos es gratis e ilimitado. Si tu repo es privado y querés evitar
+# el consumo, usá en su lugar un monitor externo (UptimeRobot / cron-job.org)
+# apuntando a https://api.enloop.app/health cada 10 min.
+
+on:
+  schedule:
+    # Cada 10 minutos (< los 15 min de inactividad de Render).
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}   # permite dispararlo a mano desde la pestaña Actions
+
+# Evita solapamientos si una corrida tarda (cold start puede demorar ~60s).
+concurrency:
+  group: keep-backend-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /health
+        run: |
+          echo "Pinging backend health endpoint..."
+          # --retry cubre el cold start: si está dormido, la 1ª request lo despierta
+          # y puede tardar; reintenta hasta lograr 200.
+          code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            --max-time 90 --retry 4 --retry-delay 15 --retry-all-errors \
+            https://api.enloop.app/health)
+          echo "HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::warning::Backend respondió $code (esperado 200)"
+            exit 1
+          fi
+          echo "Backend despierto ✅"
